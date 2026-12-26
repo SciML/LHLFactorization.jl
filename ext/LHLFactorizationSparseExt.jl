@@ -38,10 +38,10 @@ factorization is solved by channels.  See the keyword arguments of [`lhl`](@ref)
 """
 module LHLFactorizationSparseExt
 
-using LHLFactorization: LHLFactorization, LHLWorkspace, LHLShift, lhl_reduce!, lhl_shift!, lhl_ldiv!
+using LHLFactorization: LHLFactorization, LHLWorkspace, LHLShift, lhl_reduce!
 import LHLFactorization: lhl, lhl!, lhl_shift!, lhl_ldiv!, lhl_refine!, lhl_isreduced, lhl_chain_active
 using LinearAlgebra: LinearAlgebra, checksquare, mul!, ldiv!
-using SparseArrays: SparseArrays, SparseMatrixCSC, nnz
+using SparseArrays: SparseMatrixCSC
 using PureKLU: PureKLU
 
 # The tested sparse implementation (SparseLHL): SCC ordering, packed small-block kernels,
