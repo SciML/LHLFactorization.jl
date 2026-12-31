@@ -87,13 +87,13 @@ end
 @testset "applyZH!/applyZinvH! against the dense Z: $T" for T in (Float64, Float32, ComplexF64)
     # 725 puts the Float64 packed multipliers above the x86-64 tiling limit (aarch64 always tiles)
     for n in (1, 2, 3, 5, 40, 129, 256, 600, 725)
-        J = randn(StableRNG(n), T, n, n)
+        J = fixture_randn(StableRNG(n), T, n, n)
         ws = lhl(J)
         Z = Matrix{T}(I, n, n)
         for j in 1:n
             applyZ!(view(Z, :, j), ws)
         end
-        v = randn(StableRNG(n + 3), T, n)
+        v = fixture_randn(StableRNG(n + 3), T, n)
         rt = 200 * n * eps(real(T))
         @test applyZH!(copy(v), ws) ≈ Z' * v rtol = rt
         # the inverse comparisons carry κ(Z); skip when that drowns the precision
@@ -231,7 +231,7 @@ end
         return wb, wu
     end
     for T in (Float64, ComplexF64), n in (160, 163, 200, 257), balance in (true, false)
-        J = randn(StableRNG(n), T, n, n)
+        J = fixture_randn(StableRNG(n), T, n, n)
         wb, wu = reduce_both(J, balance)
         @test wb.ipiv == wu.ipiv
         @test wb.factors ≈ wu.factors
@@ -240,7 +240,7 @@ end
         ws = lhl(J; balance)
         @test ws.ipiv == wb.ipiv
         @test ws.factors ≈ wb.factors
-        b = randn(StableRNG(n + 1), T, n)
+        b = fixture_randn(StableRNG(n + 1), T, n)
         for (σ, τ) in ((1.0, -0.05), (0.0, 1.0))
             lhl_shift!(ws, σ, τ)
             @test lhl_ldiv!(copy(b), ws) ≈ (σ * I + τ * J) \ b rtol = 1.0e-8
@@ -250,6 +250,15 @@ end
     wb, wu = reduce_both(Float64.(rand(StableRNG(9), -1:1, 150, 150)), true)
     @test wb.ipiv == wu.ipiv
     @test wb.factors ≈ wu.factors
+end
+
+@testset "complex panel GEMV with a zero tail multiplier" begin
+    A = ComplexF64[i - j + im * (i + j) for i in 1:6, j in 1:6]
+    A[6, 1] = 0
+    w = zeros(ComplexF64, 6)
+    pack = similar(w, size(A, 2) + 8)
+    LHLFactorization._lhl_gemv_panel!(LHLFactorization.LHLSerial(), 1, w, A, pack, 1, 2, 6, 2, 6)
+    @test w[2:6] == A[2:6, 2:6] * A[2:6, 1]
 end
 
 @testset "workspace reuse across shifts and Jacobians" begin
@@ -354,7 +363,7 @@ tie_matrix(rng, T, n) = T.(rand(rng, -2:2, n, n))
     rng = StableRNG(31)
     ns = T <: Real ? vcat(1:300, [511, 512, 513, 520, 640, 768, 1000, 1024]) : vcat(1:120, [511, 512, 520])
     for n in ns, tie in (false, true)
-        J = tie ? tie_matrix(rng, T, n) : randn(rng, T, n, n)
+        J = tie ? tie_matrix(rng, T, n) : fixture_randn(rng, T, n, n)
         ws = lhl(J)
         for (σ, τ) in ((1, -0.1), (0, 1), (1, -3), (2, 0), (0, 0))
             lhl_shift!(ws, σ, τ)
@@ -363,7 +372,7 @@ tie_matrix(rng, T, n) = T.(rand(rng, -2:2, n, n))
     end
     # the fused kernels below their size threshold, all row counts, plus the tie/zero cases
     for n in 1:80, tie in (false, true), R in (1, 2, 3, 4)
-        J = tie ? tie_matrix(rng, T, n) : randn(rng, T, n, n)
+        J = tie ? tie_matrix(rng, T, n) : fixture_randn(rng, T, n, n)
         ws = lhl(J)
         for (σ, τ) in ((1, -0.1), (0, 1), (2, 0))
             ws.info = LHLFactorization._lhl_shift_fused!(Val(R), ws.shift, ws, T(σ), T(τ))
@@ -763,13 +772,13 @@ end
 @testset "complex allocation-free paths" begin
     # the second size crosses the blocked threshold (530 for ComplexF64 on x86-64)
     for T in (ComplexF64, ComplexF32), m in (64, max(530, LHLFactorization._lhl_block_min(T) + 18))
-        Jm = randn(StableRNG(m), T, m, m) + 3m * I
+        Jm = complex_randn(StableRNG(m), T, m, m) + 3m * I
         ws = lhl(Jm; thread = Val(false))
         sh = LHLShift{T}(ws)
-        σm = randn(StableRNG(m + 1), T)
-        τm = randn(StableRNG(m + 2), T)
+        σm = complex_randn(StableRNG(m + 1), T)
+        τm = complex_randn(StableRNG(m + 2), T)
         Wc = Matrix(σm * I + τm * Jm)
-        x = randn(StableRNG(m + 3), T, m)
+        x = complex_randn(StableRNG(m + 3), T, m)
         bc = copy(x)
         lhl_shift!(ws, σm, τm)
         lhl_shift!(sh, ws, σm, τm)

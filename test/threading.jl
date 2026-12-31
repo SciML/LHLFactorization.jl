@@ -35,14 +35,14 @@ function threading_tests()
         # architecture: `_lhl_block_min`)
         bm(T, n) = max(n, LHL._lhl_block_min(T) + 6)
         for (T, n) in ((Float64, bm(Float64, 520)), (Float64, bm(Float64, 520) + 257), (Float32, bm(Float32, 1030)), (ComplexF64, bm(ComplexF64, 777)), (ComplexF32, bm(ComplexF32, 1030))), balance in (true, false)
-            J = randn(StableRNG(n), T, n, n)
+            J = fixture_randn(StableRNG(n), T, n, n)
             w1, w2 = both(J, balance)
             @test w1.ipiv == w2.ipiv
             @test w1.factors == w2.factors
             @test w1.Lp == w2.Lp
             @test w1.Lpp == w2.Lpp
             @test w1.Ht == w2.Ht
-            b = randn(StableRNG(n + 1), T, n)
+            b = fixture_randn(StableRNG(n + 1), T, n)
             for (σ, τ) in (T <: Complex ? ((1, -0.05 + 0.02im), (0, 1)) : ((1, -0.05), (0, 1)))
                 lhl_shift!(w1, σ, τ)
                 lhl_shift!(w2, σ, τ)
