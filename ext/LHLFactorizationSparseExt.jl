@@ -41,7 +41,8 @@ module LHLFactorizationSparseExt
 using LHLFactorization: LHLFactorization, LHLWorkspace, LHLShift, lhl_reduce!
 import LHLFactorization: lhl, lhl!, lhl_shift!, lhl_ldiv!, lhl_refine!, lhl_isreduced, lhl_chain_active
 using LinearAlgebra: LinearAlgebra, checksquare, mul!, ldiv!
-using SparseArrays: SparseMatrixCSC
+using PrecompileTools: @compile_workload, @setup_workload
+using SparseArrays: SparseMatrixCSC, sparse
 using PureKLU: PureKLU
 
 # The tested sparse implementation (SparseLHL): SCC ordering, packed small-block kernels,
@@ -92,5 +93,24 @@ lhl_refine!(x::AbstractVector, A, b::AbstractVector, F::SparseLHLFactorization, 
 lhl_isreduced(F::SparseLHLFactorization) = F.epoch[] > 0
 lhl_chain_active(F::SparseLHLFactorization) =
     F.chain_active && LinearAlgebra.issuccess(F) && F.luepoch == F.epoch[]
+
+@setup_workload begin
+    J = sparse([2.0 1.0 0.0 0.0; -1.0 2.0 0.5 0.0; 0.0 0.0 2.0 0.0; 0.0 0.0 1.0 2.0])
+    A = LinearAlgebra.I + 0.125 * J
+    b = ones(4)
+    B = hcat(b, b)
+    @compile_workload begin
+        F = lhl(J)
+        lhl_shift!(F, 1.0, 0.125)
+        x = lhl_ldiv!(copy(b), F)
+        ldiv!(F, B)
+        lhl_refine!(x, A, b, F, 1)
+        lhl!(F, J)
+
+        Fc = lhl(J; shift = ComplexF64)
+        lhl_shift!(Fc, 1.0, 0.125im)
+        lhl_ldiv!(ComplexF64.(b), Fc)
+    end
+end
 
 end # module

@@ -4885,6 +4885,8 @@ using PrecompileTools: @compile_workload, @setup_workload
         sh = LHLShift{ComplexF64}(ws)
         lhl_shift!(sh, ws, 1.0, 0.1im)
         lhl_ldiv!(ComplexF64.(b), sh, ws)
+        wsc = lhl_shift!(lhl(ComplexF64.(J)), 1.0 + 0.0im, -0.1 + 0.0im)
+        lhl_ldivH!(ComplexF64.(b), wsc)
     end
 end
 
