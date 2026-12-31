@@ -1,11 +1,13 @@
-using LHLFactorization, LinearAlgebra, Random, Test
+using LHLFactorization, LinearAlgebra, StableRNGs, Test
+
+include("fixtures/complex.jl")
 
 bwd(W, x, b) = norm(b - W * x, Inf) / (opnorm(W, Inf) * norm(x, Inf) + norm(b, Inf))
 
 @testset "reduction reconstructs J" begin
     # 600 and 1030 take the blocked path by default; 1030 (and 128, 200) pad `fstore`
     for n in (1, 2, 3, 4, 17, 80, 128, 200, 301, 600, 1030), balance in (true, false)
-        J = randn(MersenneTwister(n), n, n)
+        J = randn(StableRNG(n), n, n)
         ws = lhl(J; balance)
         Z = Matrix{Float64}(I, n, n)
         Zi = Matrix{Float64}(I, n, n)
@@ -22,8 +24,8 @@ end
 
 @testset "shifted solves" begin
     for n in (1, 2, 3, 5, 40, 129, 260)
-        J = randn(MersenneTwister(n), n, n)
-        b = randn(MersenneTwister(n + 7), n)
+        J = randn(StableRNG(n), n, n)
+        b = randn(StableRNG(n + 7), n)
         ws = lhl(J)
         for (σ, τ) in ((1.0, 0.0), (1.0, -1.0e-8), (1.0, -0.05), (1.0, 1.7), (0.0, 1.0), (-3.0, 2.0))
             iszero(σ) && iszero(τ) && continue
@@ -40,7 +42,7 @@ end
     # tie-heavy matrices exercise the interchange branches; the cond guard keeps the
     # rtol-1e-9 comparison meaningful when a tie shift lands near singular
     for n in (1, 2, 3, 5, 40, 129, 256, 600), balance in (true, false), tie in (false, true)
-        rng = MersenneTwister(97n + 2tie + balance)
+        rng = StableRNG(97n + 2tie + balance)
         J = tie ? Float64.(rand(rng, -2:2, n, n)) : randn(rng, n, n)
         b = randn(rng, n)
         ws = lhl(J; balance)
@@ -53,7 +55,7 @@ end
             @test lhl_ldivH!(complex.(b), ws) ≈ W' \ b rtol = 1.0e-9
         end
         wc = lhl(J; balance, shift = ComplexF64)
-        bc = randn(rng, ComplexF64, n)
+        bc = complex_randn(rng, ComplexF64, n)
         for (σ, τ) in ((0.4 + 0.7im, -1.0), (1.0, -0.05 + 0.3im))
             W = Matrix(σ * I + τ * J)
             lhl_shift!(wc, σ, τ)
@@ -61,7 +63,7 @@ end
             @test lhl_ldivH!(copy(bc), wc) ≈ W' \ bc rtol = 1.0e-9
         end
         if !tie
-            Jc = randn(rng, ComplexF64, n, n)
+            Jc = complex_randn(rng, ComplexF64, n, n)
             wz = lhl(Jc; balance)
             γ = 0.2 + 0.3im
             lhl_shift!(wz, 1, -γ)
@@ -71,7 +73,7 @@ end
             end
         end
     end
-    ws = lhl(randn(MersenneTwister(44), 8, 8))
+    ws = lhl(Matrix{Float64}(I, 8, 8))
     lhl_shift!(ws, 1, -0.1)
     sh = LHLShift{ComplexF64}(ws)
     lhl_shift!(sh, ws, 1, -0.1 + 0.2im)
@@ -85,13 +87,13 @@ end
 @testset "applyZH!/applyZinvH! against the dense Z: $T" for T in (Float64, Float32, ComplexF64)
     # 725 puts the Float64 packed multipliers above the x86-64 tiling limit (aarch64 always tiles)
     for n in (1, 2, 3, 5, 40, 129, 256, 600, 725)
-        J = randn(MersenneTwister(n), T, n, n)
+        J = fixture_randn(StableRNG(n), T, n, n)
         ws = lhl(J)
         Z = Matrix{T}(I, n, n)
         for j in 1:n
             applyZ!(view(Z, :, j), ws)
         end
-        v = randn(MersenneTwister(n + 3), T, n)
+        v = fixture_randn(StableRNG(n + 3), T, n)
         rt = 200 * n * eps(real(T))
         @test applyZH!(copy(v), ws) ≈ Z' * v rtol = rt
         # the inverse comparisons carry κ(Z); skip when that drowns the precision
@@ -117,8 +119,8 @@ end
     # limit (725 Float64 / 1030 both above 2 MiB).
     LHL = LHLFactorization
     for n in (1, 2, 3, 5, 6, 9, 10, 13, 40, 129, 331, 725, 1030)
-        J = randn(MersenneTwister(n), T, n, n)
-        b = randn(MersenneTwister(n + 5), T, n)
+        J = randn(StableRNG(n), T, n, n)
+        b = randn(StableRNG(n + 5), T, n)
         ws = lhl(J)
         Lp = ws.Lp
         for (gen!, buf!) in (
@@ -147,9 +149,9 @@ end
     pad = 16
     sweep(f, W, Lp, v, n) = f(Val(W), vcat(v, zeros(T, pad)), 0, Lp, n)[1:n]
     for n in (5, 12, 13, 21, 40, 129, 256, 725, 1030)
-        J = randn(MersenneTwister(n), T, n, n)
+        J = randn(StableRNG(n), T, n, n)
         ws = lhl(J)
-        v = randn(MersenneTwister(n + 3), T, n)
+        v = randn(StableRNG(n + 3), T, n)
         up0 = sweep(LHL._lhl_zsweepH_buf!, W0, ws.Lp, v, n)
         dn0 = sweep(LHL._lhl_zinvsweepH_buf!, W0, ws.Lp, v, n)
         rt = 20 * n * eps(T)   # measured differences are below 0.15 n·eps
@@ -196,8 +198,8 @@ end
 @testset "explicit-vector solve kernels agree with the generic ones" begin
     # 725 (Float64) and 1030 (both) put the packed multipliers above the x86-64 tiling limit
     for T in (Float64, Float32), n in (3, 7, 33, 130, 331, 500, 725, 1030)
-        J = randn(MersenneTwister(n), T, n, n)
-        b = randn(MersenneTwister(n + 7), T, n)
+        J = randn(StableRNG(n), T, n, n)
+        b = randn(StableRNG(n + 7), T, n)
         ws = lhl(J)
         lhl_shift!(ws, 1, -0.05)
         W = I - T(0.05) * J
@@ -229,7 +231,7 @@ end
         return wb, wu
     end
     for T in (Float64, ComplexF64), n in (160, 163, 200, 257), balance in (true, false)
-        J = randn(MersenneTwister(n), T, n, n)
+        J = fixture_randn(StableRNG(n), T, n, n)
         wb, wu = reduce_both(J, balance)
         @test wb.ipiv == wu.ipiv
         @test wb.factors ≈ wu.factors
@@ -238,36 +240,45 @@ end
         ws = lhl(J; balance)
         @test ws.ipiv == wb.ipiv
         @test ws.factors ≈ wb.factors
-        b = randn(MersenneTwister(n + 1), T, n)
+        b = fixture_randn(StableRNG(n + 1), T, n)
         for (σ, τ) in ((1.0, -0.05), (0.0, 1.0))
             lhl_shift!(ws, σ, τ)
             @test lhl_ldiv!(copy(b), ws) ≈ (σ * I + τ * J) \ b rtol = 1.0e-8
         end
     end
     # exact zeros and ties exercise the zero-pivot and column-interchange branches
-    wb, wu = reduce_both(Float64.(rand(MersenneTwister(9), -1:1, 150, 150)), true)
+    wb, wu = reduce_both(Float64.(rand(StableRNG(9), -1:1, 150, 150)), true)
     @test wb.ipiv == wu.ipiv
     @test wb.factors ≈ wu.factors
 end
 
+@testset "complex panel GEMV with a zero tail multiplier" begin
+    A = ComplexF64[i - j + im * (i + j) for i in 1:6, j in 1:6]
+    A[6, 1] = 0
+    w = zeros(ComplexF64, 6)
+    pack = similar(w, size(A, 2) + 8)
+    LHLFactorization._lhl_gemv_panel!(LHLFactorization.LHLSerial(), 1, w, A, pack, 1, 2, 6, 2, 6)
+    @test w[2:6] == A[2:6, 2:6] * A[2:6, 1]
+end
+
 @testset "workspace reuse across shifts and Jacobians" begin
     n = 50
-    J = randn(MersenneTwister(3), n, n)
-    b = randn(MersenneTwister(4), n)
+    J = randn(StableRNG(3), n, n)
+    b = randn(StableRNG(4), n)
     ws = lhl(J)
     for γ in (0.02, 1.0e-6, 5.0, 0.02)
         lhl_shift!(ws, 1, -γ)
         @test lhl_ldiv!(copy(b), ws) ≈ Matrix(I - γ * J) \ b rtol = 1.0e-9
     end
-    J2 = randn(MersenneTwister(5), n, n)
+    J2 = randn(StableRNG(5), n, n)
     lhl!(ws, J2)
     lhl_shift!(ws, 1, -0.3)
     @test lhl_ldiv!(copy(b), ws) ≈ Matrix(I - 0.3 * J2) \ b rtol = 1.0e-9
     # a workspace can be resized onto a different n
-    J3 = randn(MersenneTwister(6), 2n, 2n)
+    J3 = randn(StableRNG(6), 2n, 2n)
     lhl!(ws, J3)
     lhl_shift!(ws, 1, -0.3)
-    b3 = randn(MersenneTwister(7), 2n)
+    b3 = randn(StableRNG(7), 2n)
     @test lhl_ldiv!(copy(b3), ws) ≈ Matrix(I - 0.3 * J3) \ b3 rtol = 1.0e-9
 end
 
@@ -349,10 +360,10 @@ end
 same_state(a, b) = all(x === y for (u, v) in zip(a, b) for (x, y) in zip(u, v))
 tie_matrix(rng, T, n) = T.(rand(rng, -2:2, n, n))
 @testset "shift matches the reference implementation: $T" for T in (Float64, Float32, ComplexF64)
-    rng = MersenneTwister(31)
+    rng = StableRNG(31)
     ns = T <: Real ? vcat(1:300, [511, 512, 513, 520, 640, 768, 1000, 1024]) : vcat(1:120, [511, 512, 520])
     for n in ns, tie in (false, true)
-        J = tie ? tie_matrix(rng, T, n) : randn(rng, T, n, n)
+        J = tie ? tie_matrix(rng, T, n) : fixture_randn(rng, T, n, n)
         ws = lhl(J)
         for (σ, τ) in ((1, -0.1), (0, 1), (1, -3), (2, 0), (0, 0))
             lhl_shift!(ws, σ, τ)
@@ -361,7 +372,7 @@ tie_matrix(rng, T, n) = T.(rand(rng, -2:2, n, n))
     end
     # the fused kernels below their size threshold, all row counts, plus the tie/zero cases
     for n in 1:80, tie in (false, true), R in (1, 2, 3, 4)
-        J = tie ? tie_matrix(rng, T, n) : randn(rng, T, n, n)
+        J = tie ? tie_matrix(rng, T, n) : fixture_randn(rng, T, n, n)
         ws = lhl(J)
         for (σ, τ) in ((1, -0.1), (0, 1), (2, 0))
             ws.info = LHLFactorization._lhl_shift_fused!(Val(R), ws.shift, ws, T(σ), T(τ))
@@ -373,7 +384,7 @@ end
 # A complex shift on a real reduction: `Gt` is planar, `Ht` real.  Against the reference
 # on the same real `Ht` promoted to complex, bit for bit.
 @testset "complex shift on a real reduction matches the reference" begin
-    rng = MersenneTwister(32)
+    rng = StableRNG(32)
     for n in vcat(1:100, [255, 256, 511, 512, 520, 700]), tie in (false, true)
         J = tie ? tie_matrix(rng, Float64, n) : randn(rng, n, n)
         ws = lhl(J; shift = ComplexF64)
@@ -399,8 +410,8 @@ end
 
 @testset "complex" begin
     n = 30
-    J = randn(MersenneTwister(13), ComplexF64, n, n)
-    b = randn(MersenneTwister(14), ComplexF64, n)
+    J = complex_randn(StableRNG(13), ComplexF64, n, n)
+    b = complex_randn(StableRNG(14), ComplexF64, n)
     γ = 0.2 + 0.3im
     ws = lhl(J)
     lhl_shift!(ws, 1, -γ)
@@ -410,8 +421,8 @@ end
 @testset "complex shifts on a real reduction" begin
     setprecision(BigFloat, 128) do
         for n in (1, 2, 3, 5, 40, 129, 260, 600)
-            J = randn(MersenneTwister(n), n, n)
-            b = randn(MersenneTwister(n + 7), ComplexF64, n)
+            J = randn(StableRNG(n), n, n)
+            b = complex_randn(StableRNG(n + 7), ComplexF64, n)
             ws = lhl(J; shift = ComplexF64)
             @test ws isa LHLWorkspace{Float64, Float64, ComplexF64}
             wf = lhl(complex.(J))
@@ -439,17 +450,17 @@ end
     end
     # a resolvent sweep, (sI - A)⁻¹b over a set of s
     n = 80
-    A = randn(MersenneTwister(80), n, n)
-    b = randn(MersenneTwister(81), ComplexF64, n)
+    A = randn(StableRNG(80), n, n)
+    b = complex_randn(StableRNG(81), ComplexF64, n)
     ws = lhl(A; shift = ComplexF64)
     for s in (0.1 + 1im, 2.0 - 3im, 1im, -0.5 + 0.01im)
         lhl_shift!(ws, s, -1)
         @test lhl_ldiv!(copy(b), ws) ≈ (s * I - A) \ b rtol = 1.0e-9
     end
     # Radau-like use: a real and a complex shift held together against one reduction
-    J = randn(MersenneTwister(90), n, n)
-    br = randn(MersenneTwister(91), n)
-    bc = randn(MersenneTwister(92), ComplexF64, n)
+    J = randn(StableRNG(90), n, n)
+    br = randn(StableRNG(91), n)
+    bc = complex_randn(StableRNG(92), ComplexF64, n)
     ws = lhl(J)
     sh = LHLShift{ComplexF64}(ws)
     @test sh isa LHLShift{ComplexF64, Float64}
@@ -463,15 +474,15 @@ end
         @test ws.info == 0 && sh.info == 0 && sh.σ == 1 && sh.τ == -γc
     end
     # the shift resizes with the workspace
-    J2 = randn(MersenneTwister(93), 2n, 2n)
-    b2 = randn(MersenneTwister(94), ComplexF64, 2n)
+    J2 = randn(StableRNG(93), 2n, 2n)
+    b2 = complex_randn(StableRNG(94), ComplexF64, 2n)
     lhl!(ws, J2)
     lhl_shift!(sh, ws, 1, -0.3im)
     @test lhl_ldiv!(copy(b2), sh, ws) ≈ (I - 0.3im * J2) \ b2 rtol = 1.0e-9
     # a real x cannot receive a complex solution; a real shift state cannot take a complex shift
-    @test_throws ArgumentError lhl_ldiv!(randn(2n), sh, ws)
+    @test_throws ArgumentError lhl_ldiv!(ones(2n), sh, ws)
     @test_throws ArgumentError lhl_shift!(ws, 1, -0.3im)
-    @test_throws ArgumentError lhl_shift!(LHLShift{ComplexF64}(3), lhl(randn(Float32, 3, 3)), 1, 1)
+    @test_throws ArgumentError lhl_shift!(LHLShift{ComplexF64}(3), lhl(Matrix{Float32}(I, 3, 3)), 1, 1)
     @test_throws ArgumentError LHLWorkspace{Float64}(3; shift = Float32)
     @test_throws DimensionMismatch lhl_ldiv!(copy(b2), LHLShift{ComplexF64}(n), ws)
     lhl_shift!(ws, 1 + 0im, -0.3 + 0im)         # complex with zero imaginary parts is fine
@@ -481,13 +492,13 @@ end
     lhl_shift!(wd, -1im, 1im)                   # i(J - I)
     @test wd.info != 0
     # Float32 and a generic element type
-    J32 = randn(MersenneTwister(95), Float32, 70, 70)
-    b32 = randn(MersenneTwister(96), ComplexF32, 70)
+    J32 = randn(StableRNG(95), Float32, 70, 70)
+    b32 = complex_randn(StableRNG(96), ComplexF32, 70)
     w32 = lhl(J32; shift = ComplexF32)
     lhl_shift!(w32, 0.4f0 + 0.7f0im, -1)
     @test lhl_ldiv!(copy(b32), w32) ≈ ((0.4f0 + 0.7f0im) * I - J32) \ b32 rtol = 1.0e-3
-    Jb = big.(randn(MersenneTwister(97), 20, 20))
-    bb = Complex{BigFloat}.(randn(MersenneTwister(98), ComplexF64, 20))
+    Jb = big.(randn(StableRNG(97), 20, 20))
+    bb = Complex{BigFloat}.(complex_randn(StableRNG(98), ComplexF64, 20))
     wb = lhl(Jb; shift = Complex{BigFloat})
     lhl_shift!(wb, 0.4 + 0.7im, -1)
     @test lhl_ldiv!(copy(bb), wb) ≈ ((0.4 + 0.7im) * I - Jb) \ bb rtol = 1.0e-9
@@ -498,15 +509,15 @@ end
     # unpivoted one does. Checked here on the matrix families that break without it.
     n = 100
     mats = Dict(
-        "randn" => randn(MersenneTwister(1), n, n),
+        "randn" => randn(StableRNG(1), n, n),
         "wilkinson" => [
             i == j ? 1.0 : (j == n ? 1.0 : (i > j ? -1.0 : 0.0))
                 for i in 1:n, j in 1:n
         ],
-        "graded" => Diagonal(10.0 .^ range(-8, 8, n)) * randn(MersenneTwister(3), n, n) *
+        "graded" => Diagonal(10.0 .^ range(-8, 8, n)) * randn(StableRNG(3), n, n) *
             Diagonal(10.0 .^ range(8, -8, n)),
     )
-    b = randn(MersenneTwister(42), n)
+    b = randn(StableRNG(42), n)
     for (name, J) in mats
         ws = lhl(J)
         @test maximum(abs, tril(ws.factors, -2)) <= 1 + eps()
@@ -525,9 +536,9 @@ end
     # Strictly upper triangular with a tiny corner: every pivot of the reduction is near
     # zero, κ(Z) reaches 1e10, and the unrefined solve loses ~8 digits.
     n = 60
-    J = triu(randn(MersenneTwister(17), n, n), 1)
+    J = triu(randn(StableRNG(17), n, n), 1)
     J[n, 1] = 1.0e-8
-    b = randn(MersenneTwister(18), n)
+    b = randn(StableRNG(18), n)
     γ = 0.5
     W = Matrix(I - γ * J)
     ws = lhl(J)
@@ -541,9 +552,9 @@ end
 
 @testset "adjoint refinement reduces the residual" begin
     n = 60
-    J = triu(randn(MersenneTwister(17), n, n), 1)
+    J = triu(randn(StableRNG(17), n, n), 1)
     J[n, 1] = 1.0e-8
-    b = randn(MersenneTwister(18), n)
+    b = randn(StableRNG(18), n)
     γ = 0.5
     W = Matrix(I - γ * J)
     ws = lhl(J)
@@ -556,15 +567,15 @@ end
     sh = LHLShift{ComplexF64}(ws)
     lhl_shift!(sh, ws, 1, -γc)
     Wc = Matrix(I - γc * J)
-    bc = randn(MersenneTwister(19), ComplexF64, n)
+    bc = complex_randn(StableRNG(19), ComplexF64, n)
     xc = lhl_ldivH!(copy(bc), sh, ws)
     @test bwd(Wc', lhl_refineH!(copy(xc), Wc, bc, sh, ws, 1), bc) < 50 * eps()
 end
 
 @testset "allocation-free once the workspace exists" begin
     n = 64
-    J = randn(MersenneTwister(21), n, n)
-    b = randn(MersenneTwister(22), n)
+    J = randn(StableRNG(21), n, n)
+    b = randn(StableRNG(22), n)
     ws = lhl(J)
     x = copy(b)
     lhl_shift!(ws, 1, -0.3)
@@ -572,16 +583,16 @@ end
     @test @allocated(lhl_shift!(ws, 1, -0.4)) == 0
     @test @allocated(lhl_ldiv!(x, ws)) == 0
     for (T, m) in ((Float64, 512), (Float64, 520), (Float32, 520), (Float32, 1024))   # fused shift
-        wsm = lhl(randn(MersenneTwister(m), T, m, m))
+        wsm = lhl(randn(StableRNG(m), T, m, m))
         lhl_shift!(wsm, 1, -0.3)
         @test @allocated(lhl_shift!(wsm, 1, -0.4)) == 0
     end
     for m in (64, 520)   # complex shift on a real reduction, built in and held separately
-        Jm = randn(MersenneTwister(m), m, m)
+        Jm = randn(StableRNG(m), m, m)
         wc = lhl(Jm; shift = ComplexF64)
         sh = LHLShift{ComplexF64}(wc)
         Wc = (0.4 + 0.7im) * I - Jm
-        xc = randn(MersenneTwister(m + 1), ComplexF64, m)
+        xc = complex_randn(StableRNG(m + 1), ComplexF64, m)
         bc = copy(xc)
         lhl_shift!(wc, 0.4 + 0.7im, -1)
         lhl_shift!(sh, wc, 0.4 + 0.7im, -1)
@@ -589,7 +600,7 @@ end
         lhl_ldiv!(xc, sh, wc)
         lhl_refine!(xc, Wc, bc, wc, 1)
         lhl_refine!(xc, Wc, bc, sh, wc, 1)
-        sc = randn(MersenneTwister(m + 2), ComplexF64)   # a runtime value, not a constant-folded literal
+        sc = complex(Jm[1, 1], Jm[2, 1])   # a runtime value, not a constant-folded literal
         @test @allocated(lhl_shift!(wc, sc, -1)) == 0
         @test @allocated(lhl_shift!(sh, wc, sc, -1)) == 0
         @test @allocated(lhl_shift!(wc, sc, 1 - sc)) == 0
@@ -600,12 +611,12 @@ end
         @test @allocated(lhl!(wc, Jm)) == 0
     end
     for m in (64, 520)   # adjoint entry points, real and complex shift, runtime values
-        Jm = randn(MersenneTwister(m + 5), m, m)
+        Jm = randn(StableRNG(m + 5), m, m)
         wr = lhl(Jm)
-        g = rand(MersenneTwister(m + 6))
+        g = abs(Jm[1, 1])
         lhl_shift!(wr, 1, -g)
         Wr = Matrix(I - g * Jm)
-        br = randn(MersenneTwister(m + 7), m)
+        br = randn(StableRNG(m + 7), m)
         xr = copy(br)
         lhl_ldivH!(xr, wr); applyZH!(xr, wr); applyZinvH!(xr, wr)
         lhl_refineH!(xr, Wr, br, wr, 1)
@@ -614,10 +625,10 @@ end
         @test @allocated(applyZinvH!(xr, wr)) == 0
         @test @allocated(lhl_refineH!(xr, Wr, br, wr, 1)) == 0
         shc = LHLShift{ComplexF64}(wr)
-        gc = rand(MersenneTwister(m + 8), ComplexF64)
+        gc = complex(Jm[1, 1], Jm[2, 1])
         lhl_shift!(shc, wr, 1, -gc)
         Wc2 = Matrix(I - gc * Jm)
-        bc2 = randn(MersenneTwister(m + 9), ComplexF64, m)
+        bc2 = complex_randn(StableRNG(m + 9), ComplexF64, m)
         xc2 = copy(bc2)
         lhl_ldivH!(xc2, shc, wr)
         lhl_refineH!(xc2, Wc2, bc2, shc, wr, 1)
@@ -645,7 +656,7 @@ function reduce_unblocked(J::AbstractMatrix{T}, generic::Bool) where {T}
 end
 @testset "explicit-vector trailing update agrees with the generic one: $T" for T in (Float64, Float32)
     for n in vcat(1:40, [64, 100, 127, 128, 129, 200, 257, 300])
-        J = T.(randn(MersenneTwister(n), n, n))
+        J = T.(randn(StableRNG(n), n, n))
         Ar, ipr = reduce_unblocked(Float64.(J), true)
         Ag, ipg = reduce_unblocked(J, true)
         Ae, ipe = reduce_unblocked(J, false)
@@ -656,7 +667,7 @@ end
     end
     for J in (
             wilkinson(40), Matrix(1.0I, 30, 30), [1.0 2.0 3.0; 4.0 5.0 6.0; 7.0 8.0 9.0],
-            triu(randn(MersenneTwister(9), 50, 50), 1), Float64.(rand(MersenneTwister(9), -1:1, 150, 150)),
+            triu(randn(StableRNG(9), 50, 50), 1), Float64.(rand(StableRNG(9), -1:1, 150, 150)),
         )
         Ag, ipg = reduce_unblocked(T.(J), true)
         Ae, ipe = reduce_unblocked(T.(J), false)
@@ -676,7 +687,7 @@ end
     # flip a near-tie |re| + |im| pivot (observed on 1.12 at n = 257), after which the two
     # equally valid reductions diverge — larger sizes are covered by the solve tests below.
     for n in vcat(1:24, Tr === Float32 ? [40, 64, 100, 129] : [40, 64, 100, 129, 200, 257])
-        J = T.(randn(MersenneTwister(n), ComplexF64, n, n))
+        J = T.(complex_randn(StableRNG(n), ComplexF64, n, n))
         Ag, ipg = reduce_unblocked(J, true)
         Ae, ipe = reduce_unblocked(J, false)
         @test ipg == ipe
@@ -686,8 +697,8 @@ end
     # exact ties in |re| + |im| hit the pivot comparison and both interchange branches
     for m in (30, 150)
         J = T.(
-            rand(MersenneTwister(m), -1:1, m, m) .+
-                im .* rand(MersenneTwister(m + 1), -1:1, m, m)
+            rand(StableRNG(m), -1:1, m, m) .+
+                im .* rand(StableRNG(m + 1), -1:1, m, m)
         )
         Ag, ipg = reduce_unblocked(J, true)
         Ae, ipe = reduce_unblocked(J, false)
@@ -697,7 +708,7 @@ end
     end
     # Z passes against dense Z, and the documented `factors` layout: Z·H·Z⁻¹ = balanced J
     for n in (17, 80, 200), balance in (true, false)
-        J = T.(randn(MersenneTwister(n), ComplexF64, n, n))
+        J = T.(complex_randn(StableRNG(n), ComplexF64, n, n))
         ws = lhl(J; balance)
         Z = Matrix{T}(I, n, n)
         Zi = Matrix{T}(I, n, n)
@@ -713,8 +724,8 @@ end
     # and 1040 take the ComplexF64 blocked path, 1040 also the x86-64 untiled planar sweeps
     for n in (2, 3, 5, 16, 40, 129, 260, 530, 1040), balance in (true, false)
         Tr === Float32 && n > 530 && continue   # κ·eps already caps Float32 accuracy
-        J = T.(randn(MersenneTwister(n), ComplexF64, n, n))
-        b = T.(randn(MersenneTwister(n + 7), ComplexF64, n))
+        J = T.(complex_randn(StableRNG(n), ComplexF64, n, n))
+        b = T.(complex_randn(StableRNG(n + 7), ComplexF64, n))
         ws = lhl(J; balance)
         for (σ, τ) in ((one(T), T(-1 // 20, 3 // 10)), (T(2, -1), T(0, 1)), (one(T), T(-1 // 20)))
             Wm = σ * I + τ * J
@@ -727,8 +738,8 @@ end
     end
     # a second complex shift held against one complex reduction, and refinement
     n = 70
-    J = T.(randn(MersenneTwister(70), ComplexF64, n, n))
-    b = T.(randn(MersenneTwister(71), ComplexF64, n))
+    J = T.(complex_randn(StableRNG(70), ComplexF64, n, n))
+    b = T.(complex_randn(StableRNG(71), ComplexF64, n))
     ws = lhl(J)
     sh = LHLShift{T}(ws)
     @test sh isa LHLShift{T, Tr}
@@ -744,9 +755,9 @@ end
         @test sh.info == 0 && sh.τ == -γ2
     end
     # near-nilpotent: κ(Z) enormous, refinement restores the backward error
-    J = T.(triu(randn(MersenneTwister(72), ComplexF64, 60, 60), 1))
+    J = T.(triu(complex_randn(StableRNG(72), ComplexF64, 60, 60), 1))
     J[60, 1] = T(1.0e-6)
-    b60 = T.(randn(MersenneTwister(73), ComplexF64, 60))
+    b60 = T.(complex_randn(StableRNG(73), ComplexF64, 60))
     Wm = Matrix(I - T(1 // 2) * J)
     ws = lhl(J)
     lhl_shift!(ws, 1, -T(1 // 2))
@@ -761,13 +772,13 @@ end
 @testset "complex allocation-free paths" begin
     # the second size crosses the blocked threshold (530 for ComplexF64 on x86-64)
     for T in (ComplexF64, ComplexF32), m in (64, max(530, LHLFactorization._lhl_block_min(T) + 18))
-        Jm = randn(MersenneTwister(m), T, m, m) + 3m * I
+        Jm = complex_randn(StableRNG(m), T, m, m) + 3m * I
         ws = lhl(Jm; thread = Val(false))
         sh = LHLShift{T}(ws)
-        σm = randn(MersenneTwister(m + 1), T)
-        τm = randn(MersenneTwister(m + 2), T)
+        σm = complex_randn(StableRNG(m + 1), T)
+        τm = complex_randn(StableRNG(m + 2), T)
         Wc = Matrix(σm * I + τm * Jm)
-        x = randn(MersenneTwister(m + 3), T, m)
+        x = complex_randn(StableRNG(m + 3), T, m)
         bc = copy(x)
         lhl_shift!(ws, σm, τm)
         lhl_shift!(sh, ws, σm, τm)
@@ -797,9 +808,9 @@ end
         nb = LHLFactorization._lhl_block_min(T)
         @test nb < 4096                          # a typo here would make the test vacuous
         for (n, path) in ((64, :unblocked), (nb + 8, :blocked))
-            J = randn(MersenneTwister(n), T, n, n) + T(sqrt(n)) * Matrix{T}(I, n, n)
+            J = randn(StableRNG(n), T, n, n) + T(sqrt(n)) * Matrix{T}(I, n, n)
             ws = lhl(J; thread = Val(false))
-            b = randn(MersenneTwister(7), T, n)
+            b = randn(StableRNG(7), T, n)
             γ = T(0.01)
             lhl_shift!(ws, one(T), -γ)
             x = lhl_ldiv!(copy(b), ws)

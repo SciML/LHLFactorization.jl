@@ -1,4 +1,6 @@
-using LHLFactorization, LinearAlgebra, Random, Test
+using LHLFactorization, LinearAlgebra, StableRNGs, Test
+
+include("fixtures/complex.jl")
 
 bwd(W, x, b) = norm(b - W * x, Inf) / (opnorm(W, Inf) * norm(x, Inf) + norm(b, Inf))
 
@@ -33,14 +35,14 @@ function threading_tests()
         # architecture: `_lhl_block_min`)
         bm(T, n) = max(n, LHL._lhl_block_min(T) + 6)
         for (T, n) in ((Float64, bm(Float64, 520)), (Float64, bm(Float64, 520) + 257), (Float32, bm(Float32, 1030)), (ComplexF64, bm(ComplexF64, 777)), (ComplexF32, bm(ComplexF32, 1030))), balance in (true, false)
-            J = randn(MersenneTwister(n), T, n, n)
+            J = fixture_randn(StableRNG(n), T, n, n)
             w1, w2 = both(J, balance)
             @test w1.ipiv == w2.ipiv
             @test w1.factors == w2.factors
             @test w1.Lp == w2.Lp
             @test w1.Lpp == w2.Lpp
             @test w1.Ht == w2.Ht
-            b = randn(MersenneTwister(n + 1), T, n)
+            b = fixture_randn(StableRNG(n + 1), T, n)
             for (σ, τ) in (T <: Complex ? ((1, -0.05 + 0.02im), (0, 1)) : ((1, -0.05), (0, 1)))
                 lhl_shift!(w1, σ, τ)
                 lhl_shift!(w2, σ, τ)
@@ -61,8 +63,8 @@ function threading_tests()
         # small sizes and the zero-pivot / interchange branches on the blocked kernel directly,
         # with the thread count forced (chunks then hold few rows each)
         for J in (
-                randn(MersenneTwister(1), 160, 160), randn(MersenneTwister(2), Float32, 300, 300),
-                Float64.(rand(MersenneTwister(9), -1:1, 200, 200)),
+                randn(StableRNG(1), 160, 160), randn(StableRNG(2), Float32, 300, 300),
+                Float64.(rand(StableRNG(9), -1:1, 200, 200)),
             )
             T = eltype(J)
             n = size(J, 1)
@@ -83,7 +85,7 @@ function threading_tests()
             @test norm(w2.factors - wu.factors) <= 100n * eps(T) * norm(wu.factors)
         end
         # a Bool works too
-        J = randn(MersenneTwister(5), ComplexF64, 800, 800)
+        J = complex_randn(StableRNG(5), ComplexF64, 800, 800)
         w1 = lhl(J; thread = false)
         w2 = lhl(J; thread = true)
         @test w1.factors == w2.factors

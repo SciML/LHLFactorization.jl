@@ -1,18 +1,20 @@
 using LHLFactorization, LinearAlgebra, Test
 
+fixture_matrix(n) = [0.125 * (mod(3i * j + 5i + 7j, 17) - 8) for i in 1:n, j in 1:n]
+
 @testset "generic workspace lifecycle" begin
-    J = randn(5, 5)
+    J = fixture_matrix(5)
     ws = LHLWorkspace{Float64}(5)
 
     @test lhl_reduce!(ws, view(J, :, :), false) === ws
     @test lhl_shift!(ws, 1.0, -0.1) === ws
 
-    b = randn(5)
+    b = [1.0, -2.0, 3.0, 4.0, -5.0]
     expected = Matrix(I - 0.1 * J) \ b
     x = lhl_ldiv!(view(copy(b), :), ws)
     @test x ≈ expected
 
-    x0 = randn(5)
+    x0 = [3.0, 1.0, -2.0, 5.0, -4.0]
     transformed = copy(x0)
     @test applyZ!(transformed, ws) === transformed
     @test applyZinv!(transformed, ws) === transformed
@@ -20,22 +22,22 @@ using LHLFactorization, LinearAlgebra, Test
 end
 
 @testset "generic allocating and reusing entry points" begin
-    J = randn(4, 4)
+    J = fixture_matrix(4)
     ws = lhl(view(J, :, :); balance = false)
     @test ws isa LHLWorkspace
 
-    J2 = randn(6, 6)
+    J2 = fixture_matrix(6)
     @test lhl!(ws, J2; balance = true) === ws
     lhl_shift!(ws, 1.0, 0.2)
-    b = randn(6)
+    b = collect(1.0:6.0)
     A = Matrix(I + 0.2 * J2)
     x = lhl_ldiv!(copy(b), ws)
     @test x ≈ A \ b
 end
 
 @testset "generic iterative refinement" begin
-    J = randn(7, 7)
-    b = randn(7)
+    J = fixture_matrix(7)
+    b = collect(1.0:7.0)
     ws = lhl(J)
     A = Matrix(I - 0.05 * J)
     lhl_shift!(ws, 1.0, -0.05)
@@ -45,8 +47,8 @@ end
 end
 
 @testset "generic complex shifts against a real reduction" begin
-    J = randn(9, 9)
-    b = randn(9)
+    J = fixture_matrix(9)
+    b = collect(1.0:9.0)
     τ = -0.05 + 0.02im
 
     ws = lhl(view(J, :, :); shift = ComplexF64)
@@ -72,7 +74,7 @@ end
 end
 
 @testset "generic thread keyword and shift-field forwarding" begin
-    J = randn(11, 11)
+    J = fixture_matrix(11)
     for thread in (Val(true), Val(false), true, false)
         ws = LHLWorkspace{Float64}(11)
         @test lhl_reduce!(ws, J, true, thread) === ws
@@ -91,8 +93,8 @@ end
 end
 
 @testset "generic adjoint solves and transformations" begin
-    J = randn(8, 8)
-    b = randn(8)
+    J = fixture_matrix(8)
+    b = collect(1.0:8.0)
     ws = lhl(view(J, :, :))
     lhl_shift!(ws, 1.0, -0.1)
     W = Matrix(I - 0.1 * J)
@@ -102,7 +104,7 @@ end
     @test lhl_ldivH!(view(copy(b), :), ws) ≈ x
     @test lhl_refineH!(copy(x), W, b, ws, 1) ≈ W' \ b rtol = 1.0e-10
 
-    x0 = randn(8)
+    x0 = collect(-4.0:3.0)
     transformed = copy(x0)
     @test applyZH!(transformed, ws) === transformed
     @test applyZinvH!(transformed, ws) === transformed

@@ -1,13 +1,16 @@
 # Sparse LHL — the `LHLFactorizationSparseExt` extension (SparseArrays + PureKLU).  Solves
 # the shifted family `(σI + τJ)x = b` for a sparse `J` through the package verbs `lhl`,
 # `lhl_shift!`, `lhl_ldiv!`, `lhl_refine!`, `lhl!`.
-using LHLFactorization, SparseArrays, PureKLU, LinearAlgebra, Random, Test
+using LHLFactorization, SparseArrays, PureKLU, LinearAlgebra, StableRNGs, Test
+using Random: shuffle
+
+include("fixtures/complex.jl")
 
 @test Base.get_extension(LHLFactorization, :LHLFactorizationSparseExt) !== nothing
 
 # a block upper triangular matrix with irreducible diagonal blocks of the given sizes,
 # symmetrically permuted at random (so the solver must recover the block structure)
-function btf_matrix(sizes; cpl = 0.05, density = 0.5, T = Float64, rng = Random.default_rng())
+function btf_matrix(sizes; cpl = 0.05, density = 0.5, T = Float64, rng = StableRNG(20260822))
     n = sum(sizes)
     I_ = Int[]
     J_ = Int[]
@@ -44,7 +47,7 @@ function btf_matrix(sizes; cpl = 0.05, density = 0.5, T = Float64, rng = Random.
         off += b
     end
     J = sparse(I_, J_, V, n, n)
-    p = randperm(rng, n)
+    p = shuffle(rng, 1:n)
     return J[p, p]
 end
 
@@ -53,10 +56,11 @@ bwd(A, x, b) = norm(A * x - b) / (opnorm(A, 1) * norm(x) + norm(b))
 function check(J, F; shifts = ((1.0, -0.1), (1.0, -0.02), (0.3, 1.0), (2.0, 0.5)), tol = 1.0e-10)
     n = size(J, 1)
     TT = eltype(J)
+    rng = StableRNG(14)
     for (σ, τ) in shifts
         lhl_shift!(F, σ, τ)
         @test F.info == 0
-        b = randn(TT, n)
+        b = randn(rng, TT, n)
         x = F \ b
         A = σ * I + τ * J
         @test bwd(A, x, b) < tol
@@ -69,8 +73,6 @@ function check(J, F; shifts = ((1.0, -0.1), (1.0, -0.02), (0.3, 1.0), (2.0, 0.5)
     end
     return
 end
-
-Random.seed!(20260822)
 
 @testset "every kernel, mixed block structure, dispatched through `lhl`" begin
     J = btf_matrix([1, 1, 1, 3, 5, 2, 8, 30, 1, 60, 4, 1, 100, 7, 20])
@@ -85,7 +87,11 @@ end
 @testset "one irreducible block (2D grid), small and large paths" begin
     N = 12
     L1 = spdiagm(0 => fill(-2.0, N), 1 => ones(N - 1), -1 => ones(N - 1))
-    J = kron(I(N), L1) + kron(L1, I(N)) + 0.3 * sprandn(N^2, N^2, 0.01)
+    perturbation = spdiagm(
+        7 => [0.05 * (mod(i, 7) - 3) for i in 1:(N^2 - 7)],
+        -43 => [0.05 * (mod(i, 11) - 5) for i in 1:(N^2 - 43)],
+    )
+    J = kron(I(N), L1) + kron(L1, I(N)) + perturbation
     for kernel in (:lhl, :lu, :auto), small_max in (48, 200)
         F = lhl(J; kernel, small_max)
         check(J, F)
@@ -93,31 +99,33 @@ end
 end
 
 @testset "matrix right-hand sides and a complex right-hand side" begin
+    rng = StableRNG(15)
     J = btf_matrix([1, 3, 5, 30, 60, 4, 20])
     n = size(J, 1)
     F = lhl(J; kernel = :auto, lu_min = 20)
     lhl_shift!(F, 1.0, -0.1)
     A = I - 0.1J
-    B = randn(n, 5)
+    B = randn(rng, n, 5)
     X = F \ B
     @test X isa Matrix{Float64}
     for j in 1:5
         @test bwd(A, X[:, j], B[:, j]) < 1.0e-10
         @test X[:, j] ≈ (F \ B[:, j])
     end
-    bc = randn(ComplexF64, n)      # complex RHS on a real factorization, by channels
+    bc = complex_randn(rng, ComplexF64, n)      # complex RHS on a real factorization, by channels
     xc = F \ bc
     @test bwd(A, xc, bc) < 1.0e-10
 end
 
 @testset "complex shifts on a real reduction" begin
+    rng = StableRNG(16)
     J = btf_matrix([1, 3, 5, 30, 60, 20])
     n = size(J, 1)
     for kernel in (:lhl, :lu, :auto)
         F = lhl(J; kernel, shift = ComplexF64, lu_min = 20)
         for (σ, τ) in ((1.0 + 0.5im, -0.1), (0.5im, 1.0))
             lhl_shift!(F, σ, τ)
-            b = randn(ComplexF64, n)
+            b = complex_randn(rng, ComplexF64, n)
             x = F \ b
             @test bwd(σ * I + τ * J, x, b) < 1.0e-10
         end
@@ -128,7 +136,7 @@ end
     J = btf_matrix([3, 5, 1, 20, 60, 1, 1, 12])
     F = lhl(J; kernel = :auto)
     J2 = copy(J)
-    J2.nzval .= randn(nnz(J2))
+    J2.nzval .= randn(StableRNG(17), nnz(J2))
     lhl!(F, J2)
     check(J2, F)
     # a structurally singular matrix: info reports it, no throw
@@ -142,6 +150,7 @@ end
 end
 
 @testset "threaded shift/reduce is bit-identical to serial" begin
+    rng = StableRNG(18)
     J = btf_matrix([1, 40, 3, 80, 1, 60, 100])
     n = size(J, 1)
     for kernel in (:lhl, :lu, :auto)
@@ -153,7 +162,7 @@ end
             lhl_shift!(Ft, σ, τ)
             @test Ft.gstore == Fs.gstore
             @test Ft.info == Fs.info
-            b = randn(n)
+            b = randn(rng, n)
             @test (Ft \ b) == (Fs \ b)
         end
     end
@@ -180,7 +189,7 @@ end
 
 # Omit the local diagonal so the CSC map also handles inserted shift entries.
 function chain_matrix(m, q = 3)
-    rng = MersenneTwister(32)
+    rng = StableRNG(32)
     J = spzeros(2q * m, 2q * m)
     for i in 0:(m - 1), r in 1:q
         k = 2q * i + r
@@ -197,7 +206,7 @@ end
     for q in 1:8
         J = chain_matrix(m, q)
         p = vec(permutedims(reshape(1:size(J, 1), 2q, m)))
-        B = randn(MersenneTwister(q), size(J, 1), 2)
+        B = randn(StableRNG(q), size(J, 1), 2)
         for A in (J, SparseMatrixCSC{Float64, Int32}(J[p, p]))
             F = lhl(A; lhl_max = 24)
             for σ in (-10.0, 0.0, 3.0)
@@ -349,7 +358,7 @@ end
     m = 24
     J = chain_matrix(m)
     p = vec(permutedims(reshape(1:(6m), 6, m)))
-    B = randn(6m, 3)
+    B = randn(StableRNG(19), 6m, 3)
     b = complex.(B[:, 1], B[:, 2])
     E = Base.get_extension(LHLFactorization, :LHLFactorizationSparseExt)
     for A in (J, SparseMatrixCSC{Float64, Int32}(J[p, p]))
@@ -511,8 +520,8 @@ end
     Z = spzeros(n, n)
     Q = spdiagm(0 => collect(range(0.5, 1.0; length = n)))
     J = [Z Q; (H - I) (V - I)]
-    rng = MersenneTwister(118)
-    p = randperm(rng, 2n)
+    rng = StableRNG(118)
+    p = shuffle(rng, 1:2n)
     B = randn(rng, 2n, 3)
     b = complex.(B[:, 1], B[:, 2])
     ext = Base.get_extension(LHLFactorization, :LHLFactorizationSparseExt)
@@ -692,7 +701,7 @@ end
     # Unequal D and B distinguish column scaling from row scaling.
     m = 24
     n = m^2
-    rng = MersenneTwister(63)
+    rng = StableRNG(63)
     E = sparse(1.0I, n, n)
     P = sparse(1.0I, m, m)
     H = spdiagm(1 => ones(m - 1), -1 => ones(m - 1))
@@ -700,7 +709,7 @@ end
     D = spdiagm(0 => rand(rng, n))
     B = spdiagm(0 => 1 .+ rand(rng, n))
     J = [D B; (C - 2E) (C - E)]
-    perm = randperm(rng, 2n)
+    perm = shuffle(rng, 1:2n)
     A = SparseMatrixCSC{Float64, Int32}(J[perm, perm])
     b = randn(rng, 2n, 3)
     F = lhl(A; solves_per_shift = 1)
@@ -772,7 +781,8 @@ end
     n = 512
     E = sparse(1.0I, n, n)
     C = E[:, circshift(1:n, -1)]
-    A = sprandn(MersenneTwister(118), n, n, 20 / n)
+    rng = StableRNG(118)
+    A = sparse([rand(rng) < 20 / n ? randn(rng) : 0.0 for _ in 1:n, _ in 1:n])
     J = [spzeros(n, n) E; (C - 2E) (0.01A - E)]
     F = lhl(J)
     @test isempty(F.schur) && F.sym.nbig == 1
@@ -789,8 +799,8 @@ end
     A = [-E E; C (C - 2E)]
     B = [E E; C (C - 2E)]
     J = [A sparse(1.0I, 2n, 2n); spzeros(2n, 2n) B]
-    rng = MersenneTwister(510)
-    p = randperm(rng, 4n)
+    rng = StableRNG(510)
+    p = shuffle(rng, 1:4n)
     J = J[p, p]
     b = randn(rng, 4n, 3)
     F = lhl(J; lhl_max = 24)
